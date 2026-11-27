@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (git-ignored). Shared values live in ../common.tfvars.
+environment            = "dev"
+landing_zone_state_key = "landing-zone/dev/terraform.tfstate" # this environment's Landing Zone state
+require_cmk             = false # AWS-managed keys in dev
+az_count                = 2
+enable_https            = true
+app_hostname_prefix     = "microservices-dev" # empty string serves on the load balancer DNS name
+alb_deletion_protection = false
+initial_desired_count   = 0 # the first pipeline run starts the services

@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (git-ignored). Shared values live in ../common.tfvars.
+environment            = "prod"
+landing_zone_state_key = "landing-zone/prod/terraform.tfstate" # this environment's Landing Zone state
+require_cmk             = true # fail the plan unless the Landing Zone provides customer-managed keys
+az_count                = 2
+enable_https            = true
+app_hostname_prefix     = "microservices"
+alb_deletion_protection = true
+initial_desired_count   = 0
+log_retention_days      = 90
+services = {
+  web     = { port = 8080, cpu = 256, memory = 512, path_patterns = ["/*"], priority = 900, health_check_path = "/health", min_count = 2, max_count = 4 }
+  catalog = { port = 8080, cpu = 256, memory = 512, path_patterns = ["/api/catalog", "/api/catalog/*"], priority = 100, health_check_path = "/health", min_count = 2, max_count = 4 }
+  orders  = { port = 8080, cpu = 256, memory = 512, path_patterns = ["/api/orders", "/api/orders/*"], priority = 110, health_check_path = "/health", min_count = 2, max_count = 4 }
+}

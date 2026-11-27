@@ -1,0 +1,97 @@
+name: pipeline
+# Test and scan on every pull request. On main: build, push to the shared ECR repository, then
+# deploy dev -> test -> prod through GitHub environments (approvals are configured there).
+on:
+  pull_request:
+    paths: ["services/**", "scripts/deploy_service.py", ".github/workflows/pipeline.yml"]
+  push:
+    branches: [main]
+    paths: ["services/**", "scripts/deploy_service.py", ".github/workflows/pipeline.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: af-south-1
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        service: [web, catalog, orders]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Unit tests
+        working-directory: services/${{ matrix.service }}
+        run: python3 -I -m unittest discover -s tests -v
+      - name: Static security scan
+        run: pip install bandit && bandit -q -r services/${{ matrix.service }} -ll
+
+  build:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      matrix:
+        service: [web, catalog, orders]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t ${{ matrix.service }}:${{ github.sha }} services/${{ matrix.service }}
+      - name: Scan image (fixable HIGH and CRITICAL fail the build)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ matrix.service }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Assume the CI role (OIDC, main only)
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_CI_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Log in to ECR
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Push <service>-<sha>
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          target="${{ vars.ECR_REPOSITORY_URL }}:${{ matrix.service }}-${{ github.sha }}"
+          docker tag "${{ matrix.service }}:${{ github.sha }}" "$target"
+          docker push "$target"
+
+  deploy-dev:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    uses: ./.github/workflows/deploy.yml
+    with: { environment: dev }
+    permissions:
+      contents: read
+      id-token: write
+
+  deploy-test:
+    needs: deploy-dev
+    uses: ./.github/workflows/deploy.yml
+    with: { environment: test }
+    permissions:
+      contents: read
+      id-token: write
+
+  deploy-prod:
+    needs: deploy-test
+    uses: ./.github/workflows/deploy.yml
+    with: { environment: prod }
+    permissions:
+      contents: read
+      id-token: write
